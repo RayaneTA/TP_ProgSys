@@ -2,6 +2,8 @@
 
 TP de synthèse de Programmation Système (ENSEA, 2A Majeure Informatique).
 
+Binôme : Rayane TAOUSSI et Chakib DAHMANI
+
 `enseash` est un micro-shell en C qui lance des commandes et affiche leur code de retour, puis leur temps d'exécution.
 Il utilise uniquement les appels système POSIX (`read`, `write`, `fork`, `execlp`, `wait`…), sans `printf` ni `system`.
 
