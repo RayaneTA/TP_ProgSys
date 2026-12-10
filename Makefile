@@ -3,7 +3,7 @@ CFLAGS  = -Wall -Wextra -std=gnu11
 TARGET  = enseash
 
 # Question to build (change it, or run: make Q=1)
-Q       = 3
+Q       = 4
 SRC     = src/enseash_q$(Q).c
 
 all: $(TARGET)
