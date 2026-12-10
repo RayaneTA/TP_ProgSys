@@ -1,7 +1,10 @@
 CC      = gcc
 CFLAGS  = -Wall -Wextra -std=gnu11
 TARGET  = enseash
-SRC     = $(wildcard src/*.c)
+
+# Question to build (change it, or run: make Q=1)
+Q       = 2
+SRC     = src/enseash_q$(Q).c
 
 all: $(TARGET)
 
