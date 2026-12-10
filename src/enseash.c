@@ -6,9 +6,10 @@
 #define PROMPT          "enseash % "
 #define MAX_MESSAGE_LEN 256
 
-static void write_string(const char *message)
+void write_string(char *message)
 {
-    write(STDOUT_FILENO, message, strnlen(message, MAX_MESSAGE_LEN));
+    int length = strnlen(message, MAX_MESSAGE_LEN);
+    write(STDOUT_FILENO, message, length);
 }
 
 int main(void)
