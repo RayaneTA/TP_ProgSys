@@ -41,7 +41,7 @@
 #define STRINGS_EQUAL       0
 #define NO_STATUS           -1
 #define NO_TIME             0
-#define NO_ARGS             0
+#define NOTHING_TO_RUN      0
 
 /* Writes message on fd (STDOUT_FILENO or STDERR_FILENO). Stops if write fails. */
 void write_string(int fd, char *message)
@@ -121,7 +121,8 @@ int read_command(char *command)
     return READ_OK;
 }
 
-/* Cuts command into words put in args, followed by NULL. Returns the number of words. */
+/* Cuts command into words put in args, followed by NULL.
+   Returns the number of words, or NOTHING_TO_RUN if there are too many. */
 int split_command(char *command, char **args)
 {
     int count = 0;
@@ -131,7 +132,7 @@ int split_command(char *command, char **args)
         /* The last slot is kept for the NULL that execvp needs */
         if (count == MAX_ARGS - 1) {
             write_string(STDERR_FILENO, TOO_MANY_ARGS_ERROR);
-            return NO_ARGS;
+            return NOTHING_TO_RUN;
         }
         args[count] = word;
         count = count + 1;
@@ -186,7 +187,7 @@ int main(void)
             break;
         }
         /* Empty line, only spaces, or too many words: nothing to run */
-        if (split_command(command, args) == NO_ARGS) {
+        if (split_command(command, args) == NOTHING_TO_RUN) {
             continue;
         }
         if (strncmp(args[0], EXIT_COMMAND, MAX_COMMAND_LEN) == STRINGS_EQUAL) {
