@@ -5,28 +5,33 @@
 #include <sys/wait.h>
 
 #define WELCOME_MESSAGE     "Bienvenue dans le Shell ENSEA.\nPour quitter, tapez 'exit'.\n"
+#define GOODBYE_MESSAGE     "Bye bye...\n"
 #define PROMPT              "enseash % "
 #define PROMPT_START        "enseash ["
 #define PROMPT_EXIT         "exit:"
 #define PROMPT_SIGNAL       "sign:"
 #define PROMPT_SEPARATOR    "|"
-#define PROMPT_TIME_UNIT    "ms"
-#define PROMPT_END          "] % "
+#define PROMPT_END          "ms] % "
+#define EXIT_COMMAND        "exit"
+#define ARG_SEPARATORS      " \t"
+#define NEWLINE             "\n"
 #define FORK_ERROR          "Error: fork failed\n"
 #define WAIT_ERROR          "Error: wait failed\n"
+#define READ_ERROR          "Error: read failed\n"
 #define CLOCK_ERROR         "Error: clock_gettime failed\n"
 #define TOO_MANY_ARGS_ERROR "Error: too many arguments\n"
-#define READ_ERROR          "Error: read failed\n"
 #define COMMAND_NOT_FOUND   "Command not found\n"
-#define GOODBYE_MESSAGE     "Bye bye...\n"
-#define NEWLINE             "\n"
 #define NEWLINE_CHAR        '\n'
 #define END_OF_STRING       '\0'
-#define EXIT_COMMAND        "exit"
+#define DIGIT_ZERO          '0'
+#define DECIMAL_BASE        10
+#define MS_PER_SECOND       1000
+#define NS_PER_MS           1000000
 #define MAX_MESSAGE_LEN     256
 #define MAX_COMMAND_LEN     128
-#define ERROR_EXEC_FAILED   127
+#define MAX_ARGS            32
 #define ERROR_WRITE_FAILED  126
+#define ERROR_EXEC_FAILED   127
 #define SYSCALL_ERROR       -1
 #define CHILD_PID           0
 #define END_OF_INPUT        0
@@ -35,142 +40,80 @@
 #define KEEP_RUNNING        1
 #define STRINGS_EQUAL       0
 #define NO_STATUS           -1
-#define MAX_DIGITS          12
-#define DECIMAL_BASE        10
-#define DIGIT_ZERO          '0'
-#define NO_MORE_DIGITS      0
-#define MS_PER_SECOND       1000
-#define NS_PER_MS           1000000
 #define NO_TIME             0
-#define MAX_ARGS            32
-#define ARG_SEPARATORS      " \t"
-#define TOO_MANY_ARGS       -1
 #define NO_ARGS             0
 
-/* Writes a message on the given file descriptor. Exits if write fails. */
-void write_message(int fd, char *message)
+/* Writes message on fd (STDOUT_FILENO or STDERR_FILENO). Stops if write fails. */
+void write_string(int fd, char *message)
 {
     int length = strnlen(message, MAX_MESSAGE_LEN);
-    ssize_t written = write(fd, message, length);
 
-    if (written == SYSCALL_ERROR) {
-        /* Nothing can be displayed anymore: stop the process */
+    if (write(fd, message, length) == SYSCALL_ERROR) {
         _exit(ERROR_WRITE_FAILED);
     }
 }
 
-void write_string(char *message)
-{
-    write_message(STDOUT_FILENO, message);
-}
-
-void write_error(char *message)
-{
-    write_message(STDERR_FILENO, message);
-}
-
-/* Writes a non-negative number in decimal, digit by digit */
+/* Writes a positive number: first all digits but the last one, then the last one */
 void write_number(int number)
 {
-    char digits[MAX_DIGITS];
-    int index = MAX_DIGITS - 1;
+    char digit[] = "0";
 
-    /* Fill the buffer from the end, last digit first */
-    digits[index] = END_OF_STRING;
-    do {
-        index = index - 1;
-        digits[index] = DIGIT_ZERO + number % DECIMAL_BASE;
-        number = number / DECIMAL_BASE;
-    } while (number != NO_MORE_DIGITS);
-
-    write_string(&digits[index]);
+    if (number >= DECIMAL_BASE) {
+        write_number(number / DECIMAL_BASE);
+    }
+    digit[0] = DIGIT_ZERO + number % DECIMAL_BASE;
+    write_string(STDOUT_FILENO, digit);
 }
 
-/* Shows "enseash % " first, then the exit code or signal and the duration of the last command */
+/* Shows "enseash % ", or the exit code / signal and duration of the last command */
 void display_prompt(int status, int duration_ms)
 {
     if (status == NO_STATUS) {
-        write_string(PROMPT);
+        write_string(STDOUT_FILENO, PROMPT);
         return;
     }
 
-    write_string(PROMPT_START);
+    write_string(STDOUT_FILENO, PROMPT_START);
     if (WIFEXITED(status)) {
-        write_string(PROMPT_EXIT);
+        write_string(STDOUT_FILENO, PROMPT_EXIT);
         write_number(WEXITSTATUS(status));
-    } else if (WIFSIGNALED(status)) {
-        write_string(PROMPT_SIGNAL);
+    } else {
+        /* Not a normal exit: the command was killed by a signal */
+        write_string(STDOUT_FILENO, PROMPT_SIGNAL);
         write_number(WTERMSIG(status));
     }
-    write_string(PROMPT_SEPARATOR);
+    write_string(STDOUT_FILENO, PROMPT_SEPARATOR);
     write_number(duration_ms);
-    write_string(PROMPT_TIME_UNIT);
-    write_string(PROMPT_END);
+    write_string(STDOUT_FILENO, PROMPT_END);
 }
 
-/* Stores the current time in now. On failure, stores zero. */
+/* Stores the current time in now (zero if clock_gettime fails) */
 void get_time(struct timespec *now)
 {
-    /* CLOCK_MONOTONIC never jumps backwards, unlike the wall clock */
+    /* CLOCK_MONOTONIC never goes backwards, unlike the clock of the system */
     if (clock_gettime(CLOCK_MONOTONIC, now) == SYSCALL_ERROR) {
-        write_error(CLOCK_ERROR);
+        write_string(STDERR_FILENO, CLOCK_ERROR);
         now->tv_sec = NO_TIME;
         now->tv_nsec = NO_TIME;
     }
 }
 
-/* Returns the time between start and end, in milliseconds */
-int elapsed_ms(struct timespec start, struct timespec end)
-{
-    int seconds_part = (end.tv_sec - start.tv_sec) * MS_PER_SECOND;
-    int nanoseconds_part = (end.tv_nsec - start.tv_nsec) / NS_PER_MS;
-
-    return seconds_part + nanoseconds_part;
-}
-
-/* Runs the command args[0] with its arguments. Returns its status, or NO_STATUS if it could not run. */
-int execute_command(char **args)
-{
-    int status;
-    pid_t pid = fork();
-
-    if (pid == SYSCALL_ERROR) {
-        write_error(FORK_ERROR);
-        return NO_STATUS;
-    }
-
-    if (pid == CHILD_PID) {
-        /* Child: becomes the command. Only returns if the command fails. */
-        execvp(args[0], args);
-        write_error(COMMAND_NOT_FOUND);
-        exit(ERROR_EXEC_FAILED);
-    }
-
-    /* Parent: waits for the child to finish */
-    if (wait(&status) == SYSCALL_ERROR) {
-        write_error(WAIT_ERROR);
-        return NO_STATUS;
-    }
-    return status;
-}
-
-/* Reads one line into command. Returns READ_OK, or READ_STOP on Ctrl+D or read error. */
+/* Reads one line into command. Returns READ_OK, or READ_STOP on Ctrl+D or error. */
 int read_command(char *command)
 {
     ssize_t length = read(STDIN_FILENO, command, MAX_COMMAND_LEN - 1);
 
     if (length == SYSCALL_ERROR) {
-        write_error(READ_ERROR);
+        write_string(STDERR_FILENO, READ_ERROR);
         return READ_STOP;
     }
-
     if (length == END_OF_INPUT) {
-        /* Ctrl+D: nothing was typed, so the cursor is still after the prompt */
-        write_string(NEWLINE);
+        /* Ctrl+D prints no newline: add one before "Bye bye..." */
+        write_string(STDOUT_FILENO, NEWLINE);
         return READ_STOP;
     }
 
-    /* Replace the '\n' typed with Enter by the end of string */
+    /* Remove the '\n' of the Enter key, if there is one */
     if (command[length - 1] == NEWLINE_CHAR) {
         length = length - 1;
     }
@@ -178,19 +121,17 @@ int read_command(char *command)
     return READ_OK;
 }
 
-/* Splits command into words stored in args, ended by NULL.
-   Returns the number of words, or TOO_MANY_ARGS. */
+/* Cuts command into words put in args, followed by NULL. Returns the number of words. */
 int split_command(char *command, char **args)
 {
     int count = 0;
-    /* strtok cuts the string in place: each separator becomes '\0' */
     char *word = strtok(command, ARG_SEPARATORS);
 
     while (word != NULL) {
-        /* Keep the last slot for NULL, which execvp needs at the end */
+        /* The last slot is kept for the NULL that execvp needs */
         if (count == MAX_ARGS - 1) {
-            write_error(TOO_MANY_ARGS_ERROR);
-            return TOO_MANY_ARGS;
+            write_string(STDERR_FILENO, TOO_MANY_ARGS_ERROR);
+            return NO_ARGS;
         }
         args[count] = word;
         count = count + 1;
@@ -201,41 +142,64 @@ int split_command(char *command, char **args)
     return count;
 }
 
+/* Runs args[0] with its arguments. Returns its status, or NO_STATUS if it could not run. */
+int execute_command(char **args)
+{
+    int status;
+    pid_t pid = fork();
+
+    if (pid == SYSCALL_ERROR) {
+        write_string(STDERR_FILENO, FORK_ERROR);
+        return NO_STATUS;
+    }
+
+    if (pid == CHILD_PID) {
+        /* Child: becomes the command. execvp only returns if it fails. */
+        execvp(args[0], args);
+        write_string(STDERR_FILENO, COMMAND_NOT_FOUND);
+        exit(ERROR_EXEC_FAILED);
+    }
+
+    /* Parent: waits for the child and gets its status */
+    if (wait(&status) == SYSCALL_ERROR) {
+        write_string(STDERR_FILENO, WAIT_ERROR);
+        return NO_STATUS;
+    }
+    return status;
+}
+
 int main(void)
 {
     char command[MAX_COMMAND_LEN];
     char *args[MAX_ARGS];
-    int arg_count;
-    int last_status = NO_STATUS;
-    int last_duration_ms = NO_TIME;
+    int status = NO_STATUS;
+    int duration_ms = NO_TIME;
     struct timespec start;
     struct timespec end;
 
-    write_string(WELCOME_MESSAGE);
+    write_string(STDOUT_FILENO, WELCOME_MESSAGE);
 
     while (KEEP_RUNNING) {
-        display_prompt(last_status, last_duration_ms);
+        display_prompt(status, duration_ms);
 
         if (read_command(command) == READ_STOP) {
             break;
         }
-
-        arg_count = split_command(command, args);
         /* Empty line, only spaces, or too many words: nothing to run */
-        if (arg_count == NO_ARGS || arg_count == TOO_MANY_ARGS) {
+        if (split_command(command, args) == NO_ARGS) {
             continue;
         }
-
         if (strncmp(args[0], EXIT_COMMAND, MAX_COMMAND_LEN) == STRINGS_EQUAL) {
             break;
         }
 
         get_time(&start);
-        last_status = execute_command(args);
+        status = execute_command(args);
         get_time(&end);
-        last_duration_ms = elapsed_ms(start, end);
+        duration_ms = (end.tv_sec - start.tv_sec) * MS_PER_SECOND
+                    + (end.tv_nsec - start.tv_nsec) / NS_PER_MS;
     }
 
-    write_string(GOODBYE_MESSAGE);
+    write_string(STDOUT_FILENO, GOODBYE_MESSAGE);
     return EXIT_SUCCESS;
 }
