@@ -8,26 +8,19 @@
 #define ERROR_WRITE_FAILED  126
 #define SYSCALL_ERROR       -1
 
-/* Writes a message on the given file descriptor. Exits if write fails. */
-void write_message(int fd, char *message)
+/* Writes message on fd (STDOUT_FILENO or STDERR_FILENO). Stops if write fails. */
+void write_string(int fd, char *message)
 {
     int length = strnlen(message, MAX_MESSAGE_LEN);
-    ssize_t written = write(fd, message, length);
 
-    if (written == SYSCALL_ERROR) {
-        /* Nothing can be displayed anymore: stop the process */
+    if (write(fd, message, length) == SYSCALL_ERROR) {
         _exit(ERROR_WRITE_FAILED);
     }
 }
 
-void write_string(char *message)
-{
-    write_message(STDOUT_FILENO, message);
-}
-
 int main(void)
 {
-    write_string(WELCOME_MESSAGE);
-    write_string(PROMPT);
+    write_string(STDOUT_FILENO, WELCOME_MESSAGE);
+    write_string(STDOUT_FILENO, PROMPT);
     return EXIT_SUCCESS;
 }
