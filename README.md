@@ -4,12 +4,12 @@ TP de synthèse de Programmation Système (ENSEA, 2A Majeure Informatique).
 
 Binôme : Rayane TAOUSSI et Chakib DAHMANI
 
-`enseash` est un micro-shell écrit en C. Il lance les commandes tapées par l'utilisateur, puis affiche dans le prompt leur code de retour et leur temps d'exécution. Conformément au sujet, il repose uniquement sur des appels système POSIX (`read`, `write`, `fork`, `execvp`, `wait`, `clock_gettime`), sans `printf` ni `system`.
+`enseash` est un micro-shell écrit en C. Il lance les commandes tapées par l'utilisateur, puis affiche dans le prompt leur code de retour et leur temps d'exécution. Conformément au sujet, il repose uniquement sur des appels système POSIX (`read`, `write`, `fork`, `execvp`, `wait`, `clock_gettime`, `open`, `dup2`, `close`), sans `printf` ni `system`.
 
 ## Compiler et lancer
 
 ```bash
-make          # compile la dernière question (src/enseash_q6.c)
+make          # compile la dernière question (src/enseash_q7.c)
 make run      # compile puis lance ./enseash
 make Q=4      # compile une question précédente
 make clean
@@ -30,7 +30,7 @@ make clean
 | Q4 | Code de retour ou signal dans le prompt (`[exit:0]`, `[sign:9]`) | fait |
 | Q5 | Temps d'exécution (`[exit:0\|10ms]`) | fait |
 | Q6 | Commandes avec arguments | fait |
-| Q7 | Redirections `<` et `>` | non réalisée |
+| Q7 | Redirections `<` et `>` | fait |
 | Q8 | Pipe `\|` | non réalisée |
 | Q9 | Arrière-plan `&` | non réalisée |
 
@@ -110,12 +110,30 @@ enseash [exit:0|3ms] % exit
 Bye bye...
 ```
 
+### Q7 — Redirections `<` et `>`
+
+`ls > filelist.txt` doit écrire dans un fichier au lieu de l'écran, et `wc -l < filelist.txt` doit lire un fichier au lieu du clavier. Un programme écrit toujours sur le descripteur 1 (stdout) et lit sur le descripteur 0 (stdin) : il suffit donc de changer ce vers quoi pointent ces descripteurs, sans toucher au programme lancé.
+
+C'est le fils qui s'en charge, juste avant `execvp`, dans `apply_redirections`. Pour chaque `<` ou `>` trouvé dans `args`, `redirect_to_file` ouvre le fichier avec `open` (lecture seule pour `<` ; écriture, création et remise à zéro pour `>`), puis `dup2(file, STDIN_FILENO)` ou `dup2(file, STDOUT_FILENO)` fait pointer stdin ou stdout vers ce fichier. Le descripteur d'origine est ensuite fermé, car il ne sert plus. Enfin, `args` est coupé (`NULL`) juste avant le premier symbole : `execvp` ne reçoit que la commande et ses arguments, jamais `>` ni le nom du fichier.
+
+Comme tout se passe dans le fils, le shell garde son propre stdout : le prompt suivant s'affiche bien à l'écran. Les deux redirections peuvent se combiner (`sort < a.txt > b.txt`). En cas de problème (fichier introuvable, nom de fichier ou commande manquant), un message s'affiche et le fils s'arrête avec le code 1, comme dans bash.
+
+```
+enseash % ls > filelist.txt
+enseash [exit:0|4ms] % wc -l < filelist.txt
+41
+enseash [exit:0|7ms] % wc -l < nofile
+Error: cannot open file
+enseash [exit:1|0ms] % exit
+Bye bye...
+```
+
 ## Choix d'implémentation
 
 - **Aucun nombre magique.** Les textes, tailles, codes de retour et caractères spéciaux (`'\n'`, `'\0'`, `-1`) sont des `#define`. Ainsi, `if (pid == CHILD_PID)` se lit sans avoir à se souvenir que `fork` renvoie 0 dans le fils.
 - **Chaque appel système est vérifié**, `write` et `wait` compris. Si `write` échoue, plus rien ne peut être affiché : le shell s'arrête avec `_exit`.
 - **Les erreurs vont sur la sortie d'erreur** (`STDERR_FILENO`), pour ne pas se mélanger avec la sortie normale.
-- **Des fonctions courtes, une par rôle** : lire (`read_command`), découper (`split_command`), exécuter (`execute_command`), afficher (`display_prompt`, `write_number`). `main` se contente d'enchaîner les étapes.
+- **Des fonctions courtes, une par rôle** : lire (`read_command`), découper (`split_command`), rediriger (`apply_redirections`, `redirect_to_file`), exécuter (`execute_command`), afficher (`display_prompt`, `write_number`). `main` se contente d'enchaîner les étapes.
 - **Un code volontairement simple**, lisible ligne par ligne, plutôt que le plus compact possible.
 
 ## Difficultés rencontrées
@@ -130,7 +148,8 @@ Bye bye...
 - **Taille des lignes.** Une ligne fait au plus 127 caractères (`MAX_COMMAND_LEN`) et 31 mots (`MAX_ARGS`). Au-delà de 31 mots, un message d'erreur s'affiche et rien n'est lancé.
 - **Lecture d'une ligne par `read`.** Le shell suppose qu'un appel à `read` renvoie une seule ligne. C'est le cas au clavier, mais pas forcément si plusieurs lignes arrivent d'un coup par un tube (`echo -e "ls\ndate" | ./enseash`).
 - **Ce que mesure le temps.** La durée inclut la création du fils et l'attente, vue depuis le shell. La question 9 prévoyait de l'affiner avec `wait4`.
-- **Questions non traitées.** Les questions 7 à 9 (redirections, pipe, arrière-plan) n'ont pas été réalisées.
+- **Redirections séparées par des espaces.** `<` et `>` doivent être des mots à part (`ls > f.txt`) : `ls>f.txt` n'est pas reconnu. `>>` (ajout en fin de fichier) n'est pas géré.
+- **Questions non traitées.** Les questions 8 et 9 (pipe, arrière-plan) n'ont pas été réalisées.
 
 ## Conclusion
 
