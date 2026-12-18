@@ -4,12 +4,12 @@ TP de synthèse de Programmation Système (ENSEA, 2A Majeure Informatique).
 
 Binôme : Rayane TAOUSSI et Chakib DAHMANI
 
-`enseash` est un micro-shell écrit en C. Il lance les commandes tapées par l'utilisateur, puis affiche dans le prompt leur code de retour et leur temps d'exécution. Conformément au sujet, il repose uniquement sur des appels système POSIX (`read`, `write`, `fork`, `execvp`, `wait`, `clock_gettime`, `open`, `dup2`, `close`), sans `printf` ni `system`.
+`enseash` est un micro-shell écrit en C. Il lance les commandes tapées par l'utilisateur, puis affiche dans le prompt leur code de retour et leur temps d'exécution. Conformément au sujet, il repose uniquement sur des appels système POSIX (`read`, `write`, `fork`, `execvp`, `wait`, `clock_gettime`, `open`, `dup2`, `close`, `pipe`, `waitpid`), sans `printf` ni `system`.
 
 ## Compiler et lancer
 
 ```bash
-make          # compile la dernière question (src/enseash_q7.c)
+make          # compile la dernière question (src/enseash_q8.c)
 make run      # compile puis lance ./enseash
 make Q=4      # compile une question précédente
 make clean
@@ -31,7 +31,7 @@ make clean
 | Q5 | Temps d'exécution (`[exit:0\|10ms]`) | fait |
 | Q6 | Commandes avec arguments | fait |
 | Q7 | Redirections `<` et `>` | fait |
-| Q8 | Pipe `\|` | non réalisée |
+| Q8 | Pipe `\|` | fait |
 | Q9 | Arrière-plan `&` | non réalisée |
 
 ## Fonctionnement, question par question
@@ -128,12 +128,36 @@ enseash [exit:1|0ms] % exit
 Bye bye...
 ```
 
+### Q8 — Pipe `|`
+
+Dans `ls | wc -l`, la sortie de `ls` doit devenir l'entrée de `wc`. L'appel `pipe` crée un tuyau dans le noyau, avec deux descripteurs : un bout pour écrire et un bout pour lire. Ce qui est écrit d'un côté peut être lu de l'autre.
+
+`execute_line` cherche d'abord un `|` dans `args` (`find_pipe`). S'il n'y en a pas, la commande est lancée comme avant. Sinon, `args` est coupé en deux à la place du `|` : `left` (`ls`) et `right` (`wc -l`). `execute_pipeline` crée alors le tuyau et lance un fils pour chaque côté avec `start_pipe_side` :
+
+- le fils de gauche branche sa sortie standard sur le bout d'écriture : `dup2(pipe_ends[1], STDOUT_FILENO)` ;
+- le fils de droite branche son entrée standard sur le bout de lecture : `dup2(pipe_ends[0], STDIN_FILENO)`.
+
+Chaque fils ferme ensuite les deux bouts d'origine, puis devient sa commande avec `run_in_child`. Cette fonction applique aussi les redirections de Q7 avant `execvp`, si bien que `sort < a.txt | head -2 > b.txt` fonctionne.
+
+Le shell ferme lui aussi ses deux bouts. C'est indispensable : `wc` ne voit la fin de son entrée que lorsque plus personne ne tient le bout d'écriture. Si le shell le gardait ouvert, `wc` attendrait sans fin. Le shell attend ensuite les deux fils avec `waitpid`, pour qu'aucun ne reste zombie. Comme dans bash, le prompt affiche le code de retour de la commande de droite.
+
+```
+enseash % ls | wc -l
+7
+enseash [exit:0|5ms] % ls | grep enseash
+enseash
+enseash [exit:0|6ms] % ls |
+Error: missing command before or after |
+enseash % exit
+Bye bye...
+```
+
 ## Choix d'implémentation
 
 - **Aucun nombre magique.** Les textes, tailles, codes de retour et caractères spéciaux (`'\n'`, `'\0'`, `-1`) sont des `#define`. Ainsi, `if (pid == CHILD_PID)` se lit sans avoir à se souvenir que `fork` renvoie 0 dans le fils.
 - **Chaque appel système est vérifié**, `write` et `wait` compris. Si `write` échoue, plus rien ne peut être affiché : le shell s'arrête avec `_exit`.
 - **Les erreurs vont sur la sortie d'erreur** (`STDERR_FILENO`), pour ne pas se mélanger avec la sortie normale.
-- **Des fonctions courtes, une par rôle** : lire (`read_command`), découper (`split_command`), rediriger (`apply_redirections`, `redirect_to_file`), exécuter (`execute_command`), afficher (`display_prompt`, `write_number`). `main` se contente d'enchaîner les étapes.
+- **Des fonctions courtes, une par rôle** : lire (`read_command`), découper (`split_command`), rediriger (`apply_redirections`, `redirect_to_file`), exécuter (`execute_line`, `execute_command`, `execute_pipeline`), afficher (`display_prompt`, `write_number`). `main` se contente d'enchaîner les étapes.
 - **Un code volontairement simple**, lisible ligne par ligne, plutôt que le plus compact possible.
 
 ## Difficultés rencontrées
@@ -149,8 +173,9 @@ Bye bye...
 - **Lecture d'une ligne par `read`.** Le shell suppose qu'un appel à `read` renvoie une seule ligne. C'est le cas au clavier, mais pas forcément si plusieurs lignes arrivent d'un coup par un tube (`echo -e "ls\ndate" | ./enseash`).
 - **Ce que mesure le temps.** La durée inclut la création du fils et l'attente, vue depuis le shell. La question 9 prévoyait de l'affiner avec `wait4`.
 - **Redirections séparées par des espaces.** `<` et `>` doivent être des mots à part (`ls > f.txt`) : `ls>f.txt` n'est pas reconnu. `>>` (ajout en fin de fichier) n'est pas géré.
-- **Questions non traitées.** Les questions 8 et 9 (pipe, arrière-plan) n'ont pas été réalisées.
+- **Un seul pipe par ligne.** `ls | sort | head` n'est pas géré : seul le premier `|` sépare deux commandes, le second est transmis comme argument à `sort`.
+- **Question non traitée.** La question 9 (arrière-plan) n'a pas été réalisée.
 
 ## Conclusion
 
-Ce TP nous a fait manipuler concrètement le cycle de vie d'un processus sous Unix. `fork` crée le fils, `exec` le transforme en commande, `wait` permet au père de récupérer son code de retour. Construire le shell question par question, avec un fichier et un commit à chaque étape, nous a permis de valider chaque brique avant de passer à la suivante.
+Ce TP nous a fait manipuler concrètement le cycle de vie d'un processus sous Unix. `fork` crée le fils, `exec` le transforme en commande, `wait` permet au père de récupérer son code de retour. Les redirections et le pipe nous ont montré le rôle des descripteurs de fichiers : en les rebranchant avec `dup2` entre `fork` et `exec`, on change ce que lit ou écrit une commande sans modifier la commande elle-même. Construire le shell question par question, avec un fichier et un commit à chaque étape, nous a permis de valider chaque brique avant de passer à la suivante.
